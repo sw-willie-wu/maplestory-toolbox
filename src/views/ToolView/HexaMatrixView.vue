@@ -1,104 +1,91 @@
 <script setup lang="ts">
 import { reactive, computed, onMounted } from 'vue'
-import { HexaCore } from '@/utils/mst/hexa_core'
-import hexaData from '@/assets/data/hexa.json'
+import { clampLevel } from '@/utils/mst/hexa_core'
+import {
+  CORE_TYPES,
+  SLOT_COUNT,
+  isUnlocked,
+  summarizeFragments,
+  migrateStorage,
+  loadLevel,
+  type CoreType
+} from '@/utils/mst/hexa_matrix'
 import imgHexaBg from '@/assets/img/hexa/bg.png'
 import imgHexaLayer from '@/assets/img/hexa/layer.png'
 import imgHexaBgSprite from '@/assets/img/hexa/sprite.png'
 import imgCoreSkill from '@/assets/img/hexa/skill.png'
 import imgCoreSkillLock from '@/assets/img/hexa/skill-lock.png'
 import imgCoreMastery from '@/assets/img/hexa/mastery.png'
-import imgCoreMasteryLock from '@/assets/img/hexa/mastery-lock.png'
 import imgCoreEnforce from '@/assets/img/hexa/enforce.png'
 import imgCoreCommon from '@/assets/img/hexa/common.png'
 import imgCoreCommonLock from '@/assets/img/hexa/common-lock.png'
 import imgCoreSelect from '@/assets/img/hexa/core-select.png'
 
+type CoreSlot = { lv: number; img: string; locked: boolean }
 
-const skillCore = new HexaCore(hexaData.skillNeed)
-const masteryCore = new HexaCore(hexaData.masteryNeed)
-const enforceCore = new HexaCore(hexaData.enforceNeed)
-const commonCore = new HexaCore(hexaData.commonNeed)
+const UNLOCKED_IMG: Record<CoreType, string> = {
+  skill: imgCoreSkill,
+  mastery: imgCoreMastery,
+  enforce: imgCoreEnforce,
+  common: imgCoreCommon
+}
+const LOCKED_IMG: Partial<Record<CoreType, string>> = { skill: imgCoreSkillLock, common: imgCoreCommonLock }
 
-const coreHoverStatus = reactive(
-  {
-    top: 15,
-    left: 15,
-    border: false,
-    panel: false,
-    name: '',
-    current: reactive<{ lv: number, img: string, locked: boolean }>({ lv: 0, img: '', locked: true })
-  }
-)
-
-const corePower: Record<string, any> = reactive(
-  {
-    skill: {
-      0: { lv: 0, img: imgCoreSkill, locked: false },
-      1: { lv: 0, img: imgCoreSkillLock, locked: true },
-      2: { lv: 0, img: imgCoreSkillLock, locked: true },
-      3: { lv: 0, img: imgCoreSkillLock, locked: true },
-      4: { lv: 0, img: imgCoreSkillLock, locked: true },
-      5: { lv: 0, img: imgCoreSkillLock, locked: true },
-    },
-    mastery: {
-      0: { lv: 0, img: imgCoreMastery, locked: false },
-      1: { lv: 0, img: imgCoreMastery, locked: false },
-      2: { lv: 0, img: imgCoreMasteryLock, locked: true },
-      3: { lv: 0, img: imgCoreMasteryLock, locked: true },
-    },
-    enforce: {
-      0: { lv: 0, img: imgCoreEnforce, locked: false },
-      1: { lv: 0, img: imgCoreEnforce, locked: false },
-      2: { lv: 0, img: imgCoreEnforce, locked: false },
-      3: { lv: 0, img: imgCoreEnforce, locked: false },
-    },
-    common: {
-      0: { lv: 0, img: imgCoreCommon, locked: false },
-      1: { lv: 0, img: imgCoreCommonLock, locked: true },
-      2: { lv: 0, img: imgCoreCommonLock, locked: true },
-      3: { lv: 0, img: imgCoreCommonLock, locked: true },
+const buildCorePower = (): Record<CoreType, Record<string, CoreSlot>> => {
+  const power = {} as Record<CoreType, Record<string, CoreSlot>>
+  CORE_TYPES.forEach((type) => {
+    power[type] = {}
+    for (let id = 0; id < SLOT_COUNT[type]; id++) {
+      const locked = !isUnlocked(`${type}-${id}`)
+      power[type][String(id)] = {
+        lv: 0,
+        img: locked ? (LOCKED_IMG[type] ?? UNLOCKED_IMG[type]) : UNLOCKED_IMG[type],
+        locked
+      }
     }
-  }
-)
+  })
+  return power
+}
+
+const corePower = reactive(buildCorePower())
+
+const coreHoverStatus = reactive({
+  top: 15,
+  left: 15,
+  border: false,
+  panel: false,
+  name: '',
+  current: reactive<CoreSlot>({ lv: 0, img: '', locked: true })
+})
+
+const forEachSlot = (fn: (key: string, slot: CoreSlot) => void) =>
+  CORE_TYPES.forEach((type) => Object.entries(corePower[type]).forEach(([id, slot]) => fn(`${type}-${id}`, slot)))
+
+// Clamps, writes the slot (same proxy as coreHoverStatus.current) and persists it.
+const saveLevel = (key: string, lv: number) => {
+  const [type, id] = key.split('-')
+  const v = clampLevel(lv)
+  corePower[type as CoreType][id].lv = v
+  localStorage.setItem(key, String(v))
+}
 
 onMounted(() => {
-  Object.entries(corePower).forEach(([coreName, coreDatas]: [string, any]) => {
-    Object.entries(coreDatas).forEach(([coreId, coreData]: [string, any]) => {
-      let tmpName = `${coreName}-${coreId}`
-      if (localStorage.getItem(tmpName) === null) {
-        localStorage.setItem(tmpName, `${coreData.lv}`)
-      } else {
-        coreData.lv = Number(localStorage.getItem(tmpName))
-      }
-    })
+  migrateStorage(localStorage)
+  forEachSlot((key, slot) => {
+    slot.lv = loadLevel(localStorage, key)
   })
 })
 
 const changeCoreValue = (coreName: string, diff: number) => {
-  coreHoverStatus.current.lv = coreHoverStatus.current.lv + diff
-  localStorage.setItem(coreName, `${coreHoverStatus.current.lv}`)
+  saveLevel(coreName, coreHoverStatus.current.lv + diff)
 }
 
-const resetAll = () => {
-  Object.entries(corePower).forEach(([coreName, coreDatas]: [string, any]) => {
-    Object.entries(coreDatas).forEach(([coreId, coreData]: [string, any]) => {
-      let tmpName = `${coreName}-${coreId}`
-      coreData.lv = 0
-      localStorage.setItem(tmpName, `0`)
-    })
-  })
-}
+const resetAll = () => forEachSlot((key) => saveLevel(key, 0))
 
-const finishAll = () => {
-  Object.entries(corePower).forEach(([coreName, coreDatas]: [string, any]) => {
-    Object.entries(coreDatas).forEach(([coreId, coreData]: [string, any]) => {
-      let tmpName = `${coreName}-${coreId}`
-      coreData.lv = 30
-      localStorage.setItem(tmpName, `30`)
-    })
+const finishAll = () =>
+  forEachSlot((key, slot) => {
+    if (!slot.locked) saveLevel(key, 30)
   })
-}
 
 const hoverCore = (event: any) => {
   if (event.target.classList.contains('core')) {
@@ -111,34 +98,21 @@ const hoverCore = (event: any) => {
     }
     coreHoverStatus.name = core
     core = core.split('-')
-    let coreType: string = core[0]
-    coreHoverStatus.current = corePower[coreType][core[1]]
+    coreHoverStatus.current = corePower[core[0] as CoreType][core[1]]
     coreHoverStatus.panel = !coreHoverStatus.current.locked
   } else {
     coreHoverStatus.border = false
   }
 }
 
-const currentFragment = (core: object, data: HexaCore) => Object.values(core)
-  .filter(x => x.locked === false)
-  .reduce((a, b) => { return a + data.calculateTotalStack(b.lv) }, 0)
-
-const totalFragment = (core: object, data: HexaCore) => Object.values(core)
-  .filter(x => x.locked === false)
-  .reduce((a, b) => { return a + data.calculateTotalStack(30) }, 0)
-
-const currentSkillFragment = computed(() => currentFragment(corePower.skill, skillCore))
-const currentMasteryFragment = computed(() => currentFragment(corePower.mastery, masteryCore))
-const currentEnforceFragment = computed(() => currentFragment(corePower.enforce, enforceCore))
-const currentCommonFragment = computed(() => currentFragment(corePower.common, commonCore))
-const totalSkillFragment = computed(() => totalFragment(corePower.skill, skillCore))
-const totalMasteryFragment = computed(() => totalFragment(corePower.mastery, masteryCore))
-const totalEnforceFragment = computed(() => totalFragment(corePower.enforce, enforceCore))
-const totalCommonFragment = computed(() => totalFragment(corePower.common, commonCore))
-
-
-const currentStackFragment = computed(() => currentSkillFragment.value + currentMasteryFragment.value + currentEnforceFragment.value + currentCommonFragment.value)
-const totalNeedFragment = computed(() => totalSkillFragment.value + totalMasteryFragment.value + totalEnforceFragment.value + totalCommonFragment.value)
+const summary = computed(() =>
+  summarizeFragments(
+    Object.fromEntries(
+      CORE_TYPES.flatMap((t) => Object.entries(corePower[t]).map(([id, c]) => [`${t}-${id}`, c.lv]))
+    )
+  )
+)
+const percent = (current: number, total: number) => ((current / total) * 100).toFixed(2)
 </script>
 
 <template>
@@ -149,8 +123,8 @@ const totalNeedFragment = computed(() => totalSkillFragment.value + totalMastery
           <img :src="imgHexaBg" class="matrix-bg" />
           <img :src="imgHexaLayer" class="matrix-lyr" />
           <div class="matrix-bg-sprite" :style="{ backgroundImage: `url(${imgHexaBgSprite})` }"></div>
-          <div v-for="(coreData, coreType) in corePower">
-            <div v-for="(coreInfo, coreID) in coreData">
+          <div v-for="(coreData, coreType) in corePower" :key="coreType">
+            <div v-for="(coreInfo, coreID) in coreData" :key="`${coreType}-${coreID}`">
               <div class="core" :class="`${coreType}-${coreID}`" :style="{ backgroundImage: `url(${coreInfo.img})` }">
                 <div v-if="coreInfo.locked === false" class="core core-level">{{ coreInfo.lv }}</div>
               </div>
@@ -165,29 +139,18 @@ const totalNeedFragment = computed(() => totalSkillFragment.value + totalMastery
               <b>核心完成進度 (依碎片需求量計算)</b>
               <hr>
               <div class="card-content">
-                起源核心：{{ (currentSkillFragment / totalSkillFragment * 100).toFixed(2) }} %&nbsp;&nbsp;&nbsp;( {{
-                  currentSkillFragment }} /
-                {{
-                  totalSkillFragment }} )<br><br>
-                精通核心：{{ (currentMasteryFragment / totalMasteryFragment * 100).toFixed(2) }} %&nbsp;&nbsp;&nbsp;( {{
-                  currentMasteryFragment }} /
-                {{
-                  totalMasteryFragment }} )<br><br>
-                強化核心：{{ (currentEnforceFragment / totalEnforceFragment * 100).toFixed(2) }} %&nbsp;&nbsp;&nbsp;( {{
-                  currentEnforceFragment }} /
-                {{
-                  totalEnforceFragment }} )<br><br>
-                共用核心：{{ (currentCommonFragment / totalCommonFragment * 100).toFixed(2) }} %&nbsp;&nbsp;&nbsp;( {{
-                  currentCommonFragment }} /
-                {{
-                  totalCommonFragment }} )<br>
+                起源核心：{{ percent(summary.byType.skill.current, summary.byType.skill.total) }} %&nbsp;&nbsp;&nbsp;( {{
+                  summary.byType.skill.current }} / {{ summary.byType.skill.total }} )<br><br>
+                精通核心：{{ percent(summary.byType.mastery.current, summary.byType.mastery.total) }} %&nbsp;&nbsp;&nbsp;( {{
+                  summary.byType.mastery.current }} / {{ summary.byType.mastery.total }} )<br><br>
+                強化核心：{{ percent(summary.byType.enforce.current, summary.byType.enforce.total) }} %&nbsp;&nbsp;&nbsp;( {{
+                  summary.byType.enforce.current }} / {{ summary.byType.enforce.total }} )<br><br>
+                共用核心：{{ percent(summary.byType.common.current, summary.byType.common.total) }} %&nbsp;&nbsp;&nbsp;( {{
+                  summary.byType.common.current }} / {{ summary.byType.common.total }} )<br>
               </div>
               <hr>
-              <b>總計：{{ (currentStackFragment / totalNeedFragment *
-                100).toFixed(2) }} %&nbsp;&nbsp;&nbsp;( {{
-                  currentStackFragment }} /
-                {{
-                  totalNeedFragment }} )</b>
+              <b>總計：{{ percent(summary.current, summary.total) }} %&nbsp;&nbsp;&nbsp;( {{
+                  summary.current }} / {{ summary.total }} )</b>
             </div>
           </div>
         </div>
