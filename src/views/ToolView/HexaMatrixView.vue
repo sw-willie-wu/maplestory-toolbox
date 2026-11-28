@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { reactive, computed, onMounted } from 'vue'
-import { clampLevel } from '@/utils/mst/hexa_core'
+import { reactive, computed, onMounted, ref, watch } from 'vue'
+import { clampLevel, parseLevelInput } from '@/utils/mst/hexa_core'
 import {
   CORE_TYPES,
   SLOT_COUNT,
@@ -58,6 +58,20 @@ const coreHoverStatus = reactive({
   current: reactive<CoreSlot>({ lv: 0, img: '', locked: true })
 })
 
+// Manual level input: the box edits a draft string so re-renders never overwrite
+// what the user is typing; the draft snaps back to the real level on blur / Enter.
+const draft = ref('')
+const editing = ref(false)
+const panelHovered = ref(false)
+
+watch(
+  () => [coreHoverStatus.name, coreHoverStatus.current.lv],
+  () => {
+    if (!editing.value) draft.value = String(coreHoverStatus.current.lv)
+  },
+  { immediate: true }
+)
+
 const forEachSlot = (fn: (key: string, slot: CoreSlot) => void) =>
   CORE_TYPES.forEach((type) => Object.entries(corePower[type]).forEach(([id, slot]) => fn(`${type}-${id}`, slot)))
 
@@ -78,6 +92,28 @@ onMounted(() => {
 
 const changeCoreValue = (coreName: string, diff: number) => {
   saveLevel(coreName, coreHoverStatus.current.lv + diff)
+  draft.value = String(coreHoverStatus.current.lv)
+}
+
+const onLevelInput = (event: Event) => {
+  draft.value = (event.target as HTMLInputElement).value
+  const lv = parseLevelInput(draft.value)
+  if (lv !== null) saveLevel(coreHoverStatus.name, lv)
+}
+
+const onLevelFocus = () => {
+  editing.value = true
+}
+
+const onLevelBlur = () => {
+  editing.value = false
+  draft.value = String(coreHoverStatus.current.lv)
+  if (!panelHovered.value) coreHoverStatus.panel = false
+}
+
+const onPanelLeave = () => {
+  panelHovered.value = false
+  if (!editing.value) coreHoverStatus.panel = false
 }
 
 const resetAll = () => forEachSlot((key) => saveLevel(key, 0))
@@ -88,6 +124,10 @@ const finishAll = () =>
   })
 
 const hoverCore = (event: any) => {
+  if (editing.value) {
+    coreHoverStatus.border = event.target.classList.contains('core')
+    return
+  }
   if (event.target.classList.contains('core')) {
     coreHoverStatus.top = event.target.getBoundingClientRect().top
     coreHoverStatus.left = event.target.getBoundingClientRect().left
@@ -100,6 +140,7 @@ const hoverCore = (event: any) => {
     core = core.split('-')
     coreHoverStatus.current = corePower[core[0] as CoreType][core[1]]
     coreHoverStatus.panel = !coreHoverStatus.current.locked
+    if (coreHoverStatus.panel) panelHovered.value = false
   } else {
     coreHoverStatus.border = false
   }
@@ -162,12 +203,15 @@ const percent = (current: number, total: number) => ((current / total) * 100).to
         </div>
       </div>
     </div>
-    <img v-if="coreHoverStatus.border" class="core" :src="imgCoreSelect"
+    <img v-if="coreHoverStatus.border" class="core core-select" :src="imgCoreSelect"
       :style="{ top: `${coreHoverStatus.top}px`, left: `${coreHoverStatus.left}px` }" />
     <div v-if="coreHoverStatus.panel" class="core-level-panel"
       :style="{ top: `${coreHoverStatus.top}px`, left: `${coreHoverStatus.left}px` }"
-      @mouseleave="coreHoverStatus.panel = false">
+      @mouseenter="panelHovered = true" @mouseleave="onPanelLeave">
       <button :disabled="coreHoverStatus.current.lv <= 0" @click="changeCoreValue(coreHoverStatus.name, -1)">−</button>
+      <input class="level-input" type="text" inputmode="numeric" aria-label="核心等級" :value="draft"
+        @input="onLevelInput" @focus="onLevelFocus" @blur="onLevelBlur"
+        @keydown.enter="($event.target as HTMLInputElement).blur()" />
       <button :disabled="coreHoverStatus.current.lv >= 30" @click="changeCoreValue(coreHoverStatus.name, 1)">+</button>
     </div>
   </div>
@@ -229,7 +273,7 @@ const percent = (current: number, total: number) => ((current / total) * 100).to
 .core-level-panel {
   position: absolute;
   background-color: var(--color-card);
-  width: 6rem;
+  width: 9rem;
   height: 3rem;
   border-radius: 6px;
   z-index: 10;
@@ -255,6 +299,27 @@ const percent = (current: number, total: number) => ((current / total) * 100).to
       transform: translateY(1px);
     }
   }
+
+  .level-input {
+    width: 3rem;
+    margin: .5rem .25rem 0;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    box-shadow: inset 0 0 3px 0 var(--color-shadow);
+    background-color: var(--color-card);
+    color: inherit;
+    font-size: 1.25rem;
+    line-height: 2rem;
+    text-align: center;
+    vertical-align: top;
+  }
+}
+
+// The selection frame sits on top of the hovered core; let the pointer reach the core
+// underneath, otherwise re-entering the same core never fires mouseover.
+.core-select {
+  pointer-events: none;
 }
 
 .core {
