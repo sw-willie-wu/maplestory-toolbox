@@ -254,7 +254,7 @@ const autMoneyNeed = computed(() => moneyFormatter(runeMoneyNeed(aut)))
           <div class="card-content">
             <div class="row g-0">
               <div class="col-12">
-                <img :src="`/src/assets/img/icon/${isARC ? 2535000 : 2535001}.png`" class="icon">
+                <img :src="iconUrl(isARC ? 2535000 : 2535001)" class="icon">
                 <b>{{ isARC ? '祕法觸媒' : '真實觸媒' }}</b>
               </div>
               <hr>
