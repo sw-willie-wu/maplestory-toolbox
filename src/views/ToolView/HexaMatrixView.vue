@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, computed, onMounted, ref, watch } from 'vue'
+import { reactive, computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { clampLevel, parseLevelInput } from '@/utils/mst/hexa_core'
 import {
   CORE_TYPES,
@@ -101,14 +101,55 @@ const onLevelInput = (event: Event) => {
   if (lv !== null) saveLevel(coreHoverStatus.name, lv)
 }
 
-const onLevelFocus = () => {
+const onLevelFocus = (event: FocusEvent) => {
   editing.value = true
+  hoveredWhileEditing = null
+  // Select all so typing replaces the level instead of appending to it.
+  ;(event.target as HTMLInputElement).select()
 }
 
 const onLevelBlur = () => {
   editing.value = false
   draft.value = String(coreHoverStatus.current.lv)
-  if (!panelHovered.value) coreHoverStatus.panel = false
+  if (panelHovered.value) return
+  // The mouse may already rest on another core (its mouseover was ignored while
+  // editing and will not fire again), so open that core instead of just closing.
+  const target = hoveredWhileEditing
+  hoveredWhileEditing = null
+  if (target) openCore(target)
+  else coreHoverStatus.panel = false
+}
+
+// Leaving a core closes its panel after a short grace period, so the pointer can
+// cross the gap from the core into the panel (entering the panel cancels it).
+const PANEL_CLOSE_DELAY = 150
+let panelCloseTimer: ReturnType<typeof setTimeout> | undefined
+
+const cancelPanelClose = () => {
+  clearTimeout(panelCloseTimer)
+  panelCloseTimer = undefined
+}
+
+const schedulePanelClose = () => {
+  if (editing.value || !coreHoverStatus.panel) return
+  cancelPanelClose()
+  panelCloseTimer = setTimeout(() => {
+    if (!panelHovered.value && !editing.value) coreHoverStatus.panel = false
+  }, PANEL_CLOSE_DELAY)
+}
+
+onBeforeUnmount(cancelPanelClose)
+
+const onPanelEnter = () => {
+  panelHovered.value = true
+  cancelPanelClose()
+}
+
+const onBoardLeave = () => {
+  hoveredWhileEditing = null
+  if (editing.value) return
+  coreHoverStatus.border = false
+  schedulePanelClose()
 }
 
 const onPanelLeave = () => {
@@ -123,26 +164,35 @@ const finishAll = () =>
     if (!slot.locked) saveLevel(key, 30)
   })
 
+// Core element (the .core-level child resolves to its parent) last hovered while editing.
+let hoveredWhileEditing: HTMLElement | null = null
+
+const openCore = (el: HTMLElement) => {
+  const coreEl = el.classList.contains('core-level') ? (el.parentElement as HTMLElement) : el
+  const rect = coreEl.getBoundingClientRect()
+  coreHoverStatus.top = rect.top
+  coreHoverStatus.left = rect.left
+  coreHoverStatus.border = true
+  cancelPanelClose()
+  const name = coreEl.classList[1]
+  const [type, id] = name.split('-')
+  coreHoverStatus.name = name
+  coreHoverStatus.current = corePower[type as CoreType][id]
+  coreHoverStatus.panel = !coreHoverStatus.current.locked
+  if (coreHoverStatus.panel) panelHovered.value = false
+}
+
 const hoverCore = (event: any) => {
   if (editing.value) {
     coreHoverStatus.border = event.target.classList.contains('core')
+    hoveredWhileEditing = event.target.classList.contains('core') ? event.target : null
     return
   }
   if (event.target.classList.contains('core')) {
-    coreHoverStatus.top = event.target.getBoundingClientRect().top
-    coreHoverStatus.left = event.target.getBoundingClientRect().left
-    coreHoverStatus.border = true
-    let core = event.target.classList[1]
-    if (core === 'core-level') {
-      core = event.target.parentElement.classList[1]
-    }
-    coreHoverStatus.name = core
-    core = core.split('-')
-    coreHoverStatus.current = corePower[core[0] as CoreType][core[1]]
-    coreHoverStatus.panel = !coreHoverStatus.current.locked
-    if (coreHoverStatus.panel) panelHovered.value = false
+    openCore(event.target)
   } else {
     coreHoverStatus.border = false
+    schedulePanelClose()
   }
 }
 
@@ -160,7 +210,7 @@ const percent = (current: number, total: number) => ((current / total) * 100).to
   <div>
     <div class="row g-2 align-items-center justify-content-center custom-container">
       <div class="col-12 col-xl-6">
-        <div class="matrix-canvas" @mouseover="hoverCore">
+        <div class="matrix-canvas" @mouseover="hoverCore" @mouseleave="onBoardLeave">
           <img :src="imgHexaBg" class="matrix-bg" />
           <img :src="imgHexaLayer" class="matrix-lyr" />
           <div class="matrix-bg-sprite" :style="{ backgroundImage: `url(${imgHexaBgSprite})` }"></div>
@@ -207,7 +257,7 @@ const percent = (current: number, total: number) => ((current / total) * 100).to
       :style="{ top: `${coreHoverStatus.top}px`, left: `${coreHoverStatus.left}px` }" />
     <div v-if="coreHoverStatus.panel" class="core-level-panel"
       :style="{ top: `${coreHoverStatus.top}px`, left: `${coreHoverStatus.left}px` }"
-      @mouseenter="panelHovered = true" @mouseleave="onPanelLeave">
+      @mouseenter="onPanelEnter" @mouseleave="onPanelLeave">
       <button :disabled="coreHoverStatus.current.lv <= 0" @click="changeCoreValue(coreHoverStatus.name, -1)">−</button>
       <input class="level-input" type="text" inputmode="numeric" aria-label="核心等級" :value="draft"
         @input="onLevelInput" @focus="onLevelFocus" @blur="onLevelBlur"
